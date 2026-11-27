@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 
+const API_URL = import.meta.env.VITE_BACKEND_URL || '';
+
 async function api(path, options = {}) {
-  const res = await fetch(`/api/auth/${path}`, {
+  const res = await fetch(`${API_URL}/api/auth/${path}`, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...options.headers },
   });
