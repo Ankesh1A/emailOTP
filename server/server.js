@@ -2,12 +2,11 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
-import nodemailer from 'nodemailer';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 
-const { PORT = 5000, MONGO_URI, JWT_SECRET, SMTP_USER, SMTP_PASS, CLIENT_URL = 'http://localhost:5173' } = process.env;
+const { PORT = 5000, MONGO_URI, JWT_SECRET, CLIENT_URL = 'http://localhost:5173' } = process.env;
 if (!MONGO_URI || !JWT_SECRET) throw new Error('MONGO_URI and JWT_SECRET are required in .env');
 
 const User = mongoose.model('User', new mongoose.Schema(
@@ -21,9 +20,29 @@ const Otp = mongoose.model('Otp', new mongoose.Schema({
   createdAt: { type: Date, default: Date.now, expires: 300 },
 }));
 
-const mailer = SMTP_USER && SMTP_PASS
-  ? nodemailer.createTransport({ service: 'gmail', auth: { user: SMTP_USER, pass: SMTP_PASS } })
-  : null;
+async function sendOtpMail(to, otp) {
+  const { BREVO_API_KEY, SENDER_EMAIL } = process.env;
+  if (!BREVO_API_KEY) {
+    if (process.env.NODE_ENV === 'production') throw new Error('BREVO_API_KEY missing');
+    console.log(`[DEV] OTP for ${to}: ${otp}`);
+    return;
+  }
+  if (!SENDER_EMAIL) throw new Error('SENDER_EMAIL missing');
+
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: { 'api-key': BREVO_API_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      sender: { email: SENDER_EMAIL, name: 'OTP Login' },
+      to: [{ email: to }],
+      subject: 'Your login OTP',
+      textContent: `Your OTP is ${otp}. It expires in 5 minutes.`,
+    }),
+  });
+  if (!response.ok) {
+    throw new Error(`Brevo ${response.status}: ${await response.text()}`);
+  }
+}
 
 const app = express();
 app.use(cors({ origin: CLIENT_URL }));
@@ -49,16 +68,7 @@ app.post('/api/auth/send-otp', async (req, res) => {
     { upsert: true });
 
   try {
-    if (mailer) {
-      await mailer.sendMail({
-        from: SMTP_USER, to: email, subject: 'Your login OTP',
-        text: `Your OTP is ${otp}. It expires in 5 minutes.`,
-      });
-    } else if (process.env.NODE_ENV !== 'production') {
-      console.log(`[DEV] OTP for ${email}: ${otp}`);
-    } else {
-      throw new Error('SMTP not configured');
-    }
+    await sendOtpMail(email, otp);
   } catch (err) {
     console.error(err.message);
     await Otp.deleteOne({ email });
